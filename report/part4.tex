@@ -1,0 +1,58 @@
+\section{Task 4: Stacking with PCA}
+I use the same stacking learner and preprocessing (one-hot, binned numeric features, class weights, all 19 predictors)
+and then PCA on the 79 standardized columns. Now the selection is over the principal components: (i) the first $m$ pcs;
+(ii) the top $m$ pcs ranked by conditional entropy or $\chi^2$ (each pc cut into 5 bins, as in Lecture~8); (iii) greedy
+forward selection of the pcs, up to 15 pcs, with the same one-se rule.
+\begin{lstlisting}
+X_train_pc, X_test_pc, y_train_pc, y_test_pc, predictors, pc_names = data_preprocessing(X_train, X_test, y_train, y_test,
+    one_hot_encoding=True, bin_numeric=True, full_preprocessing=True, use_pca=True, dataframe_format=True)
+
+binned_pc = pd.DataFrame(KBinsDiscretizer(n_bins=5, encode='ordinal', strategy='kmeans').fit_transform(X_train_pc), columns=pc_names)
+binned_pc['class'] = y_train_pc.to_numpy()
+pc_ce_df = ce_based_ranked_predictors(binned_pc)
+pc_chi2_df = chi2_based_ranked_predictors(binned_pc)
+
+settings = {**config['stack']['settings'], 'use_pca': True}
+ranked = [model_validation(**settings, pcs=pc_ce_df.index.tolist()[:m], scores_only=True) for m in range(1, 80)]  # same for variance / chi2
+# greedy: same loop as in Task 2(c), over the pcs, with model_validation(**settings, pcs=pc_selection + [pc]), while len(pc_selection) < 15
+\end{lstlisting}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{pca.pdf}
+\end{figure}
+\vspace{-8pt}
+\begin{lstlisting}[style=out]
+79 pcs; the first 10 carry 40.1% of the variance (variances 7.14, 4.20, 3.76, ...)
+top pcs by entropy: 67, 1, 69, 2, 65, 73, 0, 64, 68, 61      top pcs by chi2: 67, 2, 1, 69, 65, 73, 68, 64, 12, 8
+bal. acc for m = 5, 10, 15, 20, 30, 50, 79 pcs:
+   variance order  0.7261 0.7257 0.7270 0.7280 0.7327 0.7366 0.7384   (best: 57 pcs, 0.7401)
+   entropy order   0.6562 0.7275 0.7279 0.7320 0.7358 0.7369 0.7384   (best: 70 pcs, 0.7398)
+   chi2 order      0.6562 0.6621 0.6695 0.7320 0.7358 0.7369 0.7384   (best: 72 pcs, 0.7405)
+greedy path:  pc0 0.6843, pc1 0.7123, pc2 0.7236, pc78 0.7285, pc4 0.7308, pc68 0.7328, pc52 0.7342, pc50 0.7364, ..., 15 pcs 0.7421
+best: 15 pcs 0.7421 (sd 0.0104)   cutoff 0.7361   chosen: 8 pcs [0, 1, 2, 78, 4, 68, 52, 50], 0.7364 (auc 0.7887)
+\end{lstlisting}
+To see what the pcs are, I print the largest loadings of some of them:
+\begin{lstlisting}
+Xtr, Xte, ytr, yte, predictors, names = data_preprocessing(X_train, X_test, y_train, y_test,
+    one_hot_encoding=True, bin_numeric=True)          # standardized, 79 columns, no pca yet
+L = pd.DataFrame(PCA().fit(Xtr).components_.T, index=names)
+for k in [0, 1, 67, 68, 78]:
+    print(k, L[k][L[k].abs().sort_values(ascending=False).index[:4]].round(2).to_dict())
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+0   euribor3m_4 (+0.36), emp_var_rate_4 (+0.36), cons_price_idx_1 (-0.32), nr_employed_2 (-0.29)
+1   euribor3m_3 (+0.44), emp_var_rate_3 (+0.44), month_nov (+0.42), cons_conf_idx_1 (+0.31)
+67  month_jun (+0.50), cons_price_idx_4 (-0.40), nr_employed_1 (-0.30), emp_var_rate_1 (+0.29)
+68  emp_var_rate_3 (+0.56), euribor3m_3 (-0.49), euribor3m_4 (+0.30), emp_var_rate_4 (-0.30)
+78  emp_var_rate_4 (+0.50), nr_employed_2 (+0.36), emp_var_rate_1 (+0.36), month_jul (+0.32)
+\end{lstlisting}
+PCA does not help here. With the pcs in variance order, 20 pcs give $0.7280$ and the best (57 pcs) is $0.7401$, still
+below the $0.741$ that 4 to 6 original predictors give without PCA. The first pcs (pc~0, pc~1) are the common level of the
+economic indicators, which move together.
+
+Some useful pcs have almost zero variance. Both rankings put pc~67 first, and the greedy search picks pc~78 and pc~68 early.
+These pcs are differences between the economic indicators and the month (for example pc~68 is mostly \code{emp\_var\_rate}
+against \code{euribor3m} in the same bin). PCA does not use \code{y}, so it puts them last.
+
+The greedy search over the pcs gives the best results: 8 pcs reach $0.7364$ (15 pcs: $0.7421$). But every pc mixes many
+predictors, so this model uses all 19 features and is harder to explain than the stacking of Task~3 with 4 predictors.

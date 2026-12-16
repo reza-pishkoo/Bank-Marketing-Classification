@@ -1,0 +1,71 @@
+\section{Task 5: Summary and final model validation}
+For each optimized model I run a final \code{model\_validation} with \code{random\_state=12345}, \code{test\_size=.33}
+and a stratified split: cv on the train part (3 folds, 3 repeats) and one fit on the whole train part scored on the test part
+(13589 clients, 1531 yes). The test part was not used for any of the choices above. The cv numbers here use 3 repeats, so for the stacking they are a
+little different from the selection runs of Tasks~3 and 4 (1 repeat).
+\begin{lstlisting}
+final_settings = {
+  'lr':    dict(learner=LogisticRegression(max_iter=10000, class_weight='balanced'), one_hot_encoding=True, bin_numeric=True,
+                selected_predictors=['euribor3m', 'month', 'emp_var_rate', 'poutcome', 'pdays']),
+  'svc':   dict(learner=LinearSVC(max_iter=100000, random_state=123, class_weight='balanced'), one_hot_encoding=True, bin_numeric=True,
+                selected_predictors=['euribor3m', 'month', 'cons_conf_idx', 'poutcome', 'campaign', 'housing']),
+  'ridge': dict(learner=RidgeClassifier(fit_intercept=False), one_hot_encoding=True, bin_numeric=True,
+                selected_predictors=['euribor3m', 'poutcome', 'cons_conf_idx', 'month']),
+  'nb':    dict(learner=CategoricalNB(min_categories=12), one_hot_encoding=False, bin_numeric=True, n_bins=5, full_preprocessing=False,
+                selected_predictors=['pdays', 'euribor3m', 'emp_var_rate', 'nr_employed', 'job', 'month', 'cons_conf_idx',
+                                     'contact', 'education', 'default', 'marital', 'campaign', 'day_of_week']),
+  'stack': dict(learner=balanced(stacking()), one_hot_encoding=True, bin_numeric=True,
+                selected_predictors=['euribor3m', 'month', 'nr_employed', 'pdays']),
+  'stack_pca': dict(learner=balanced(stacking()), one_hot_encoding=True, bin_numeric=True, use_pca=True, pcs=[0, 1, 2, 78, 4, 68, 52, 50])}
+
+final = {}
+for learner_name, settings in final_settings.items():
+    final[learner_name], fig = model_validation(k=3, nbr_loops=3, test_size=.33, split_seed=12345, scores_only=False, **settings)
+
+fig, ax = plt.subplots()
+for learner_name, scores in final.items():
+    fpr, tpr, thresholds = roc_curve(y_true=scores['y_test'], y_score=scores['y_test_score'], pos_label=1)
+    ax.plot(fpr, tpr, label=f"{learner_name} (auc={auc(fpr, tpr):.3f})")
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+                 nbr   cv acc  cv bal.acc  cv auc   test acc  test bal.acc  test auc  test fnr  test fpr   test conf. matrix
+LR                 5   0.8399  0.7421      0.7882   0.8360    0.7402        0.7869    0.3834    0.1362    [[10416 1642] [587 944]]
+LinearSVC          6   0.8329  0.7411      0.7910   0.8367    0.7401        0.7871    0.3847    0.1352    [[10428 1630] [589 942]]
+Ridge              4   0.8320  0.7410      0.7902   0.8360    0.7400        0.7855    0.3841    0.1360    [[10418 1640] [588 943]]
+CategoricalNB     13   0.8519  0.7403      0.7841   0.8549    0.7389        0.7873    0.4108    0.1114    [[10715 1343] [629 902]]
+Stacking           4   0.8316  0.7395      0.7881   0.8360    0.7402        0.7860    0.3834    0.1362    [[10416 1642] [587 944]]
+Stacking + PCA  8 pcs  0.7856  0.7354      0.7868   0.7875    0.7352        0.7861    0.3325    0.1972    [[9680 2378] [509 1022]]
+\end{lstlisting}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{final_conf.pdf}\\[-2pt]
+\includegraphics[width=.5\linewidth]{roc.pdf}
+\end{figure}
+\vspace{-8pt}
+
+\subsection*{Summary and conclusion}
+The test scores are close to the cv scores (balanced accuracy within $0.002$ for every model), so the selection did not
+overfit. All six models end up at about $0.74$ balanced accuracy and $0.79$ AUC, and the ROC curves are almost on top of
+each other. So the limit comes from the data more than from the learner. Without \code{duration}, the information we have
+before the call is weak. As a benchmark, putting \code{duration} back gives a test balanced accuracy of $0.8734$:
+\begin{lstlisting}
+X = bank(keep_duration=True)   # same split, LR with class weights, all predictors
+r = predictive_algo(X_train, X_test, y_train, y_test, learner=LogisticRegression(max_iter=10000, class_weight='balanced'))
+print(round(r['test_bal_acc'], 4), round(r['test_auc'], 4))     # 0.8734 0.9385
+\end{lstlisting}
+but this cannot be used to decide whom to call.
+
+The predictors that matter are the economic context at the time of the call (\code{euribor3m} first in every analysis;
+\code{nr\_employed}, \code{emp\_var\_rate} and \code{cons\_conf\_idx} carry mostly the same information), the month of the
+call and the past contacts (\code{poutcome}, \code{pdays}). The client's profile (job, education, loans) adds almost nothing.
+
+The model I would choose is the logistic regression with 5 predictors (\code{euribor3m}, \code{month},
+\code{emp\_var\_rate}, \code{poutcome}, \code{pdays}), with one-hot encoding, binned numeric features and class weights. It
+has the best cv score ($0.7421$) and the same test result as the stacking with 4 predictors ($0.7402$, same confusion
+matrix), and it is one simple model instead of 13. Ridge with 4 predictors is about the same. Stacking with PCA is the weakest
+and the hardest to explain. CategoricalNB has the lowest FPR ($0.111$) but misses $41\%$ of the yes.
+
+On the test part the logistic regression flags $1642 + 944 = 2586$ clients and finds $944$ of the $1531$ subscribers
+($61.7\%$). Among the flagged clients $944/2586 = 36.5\%$ subscribe, against $1531/13589 = 11.3\%$ if the bank calls at random.
+So with $19\%$ of the calls the bank reaches $62\%$ of the subscribers. The threshold can be moved along the ROC curve depending
+on what a missed subscriber costs compared to a useless call.

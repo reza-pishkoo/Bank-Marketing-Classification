@@ -1,0 +1,95 @@
+\begin{question}
+\textbf{Task.} Using the dataset \emph{bank-additional-full.csv}, design, train and evaluate learners that predict a
+positive outcome of the bank marketing campaign (the client subscribes a term deposit, \code{y = yes}).
+Task~1: the three functions and the ranking of the predictors. Tasks~2--4: LogisticRegression, LinearSVC,
+RidgeClassifier(fit\_intercept=False), CategoricalNB and a StackingClassifier, without and with PCA. Task~5: summary
+and final model validation.
+\end{question}
+
+\section{Data}
+The data is \emph{bank-additional-full.csv} from the UCI repository (Moro et al., 2014): 41188 rows, 20 inputs and
+\code{y}, separated by \code{;}. \code{bank()} loads it, drops the 12 duplicated rows and makes the text columns
+\code{category}. I dropped \code{duration}. The UCI notes say the length of the call is only known after the call, so it
+cannot be used to decide whom to call. I only use it once as a benchmark in Task~5.
+\begin{lstlisting}
+X = bank()
+print(X.shape)
+print(X['class'].value_counts(normalize=True).round(4).to_dict())
+print((X == 'unknown').sum()[lambda s: s > 0].to_dict())
+print((X['pdays'] == 999).mean().round(4))   # never contacted before
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+(41176, 20)
+{'no': 0.8873, 'yes': 0.1127}
+{'job': 330, 'marital': 80, 'education': 1730, 'default': 8596, 'housing': 990, 'loan': 990}
+0.9632
+\end{lstlisting}
+Only $11.3\%$ of the clients said yes, so predicting no for everybody already gives $88.7\%$ accuracy. For this
+reason I compare the models with the balanced accuracy, $\tfrac12(\text{TPR}+\text{TNR}) = 1-\tfrac12(\text{FNR}+\text{FPR})$,
+and I also report accuracy, AUC, FNR and FPR. The train/test split and the folds are stratified on \code{y}.
+The ``unknown'' values are kept as one more level of the feature. \code{pdays = 999} means no previous contact
+($96\%$ of the rows); binning the numeric features takes care of it.
+
+\section{Task 1: The three functions and the ranking of the predictors}
+The three functions follow Lectures~8 and 9: \code{model\_validation} calls \code{predictive\_algo}, which calls
+\code{data\_preprocessing}. The code is in the Appendix. Everything is fitted on the train part and then applied to the test part.
+\begin{itemize}\setlength\itemsep{1pt}
+\item \code{data\_preprocessing}: maps \code{y} to 0/1, selects predictors by name, bins the numeric features into
+ordinal codes (\code{bin\_numeric}, \code{KBinsDiscretizer} with $k$-means bins), one-hot or ordinal encoding of the
+categorical features, removes zero-variance columns, \code{StandardScaler}, PCA with a choice of \code{pcs}, and SMOTE on
+the train part (\code{use\_smote}).
+\item \code{predictive\_algo}: calls \code{data\_preprocessing}, fits the learner and returns accuracy, balanced accuracy,
+AUC (\code{decision\_function} for LinearSVC and Ridge since they have no \code{predict\_proba}), log-loss and the
+confusion matrices.
+\item \code{model\_validation}: loads the data, splits it (\code{test\_size=.33}, \code{random\_state=12345}, stratified),
+runs \code{RepeatedStratifiedKFold} on the train part with \code{predictive\_algo}, then fits on the whole train part and
+scores the test part. For all the choices in Tasks~2--4 I only look at the cv scores.
+\end{itemize}
+
+\subsection*{Ranking with conditional entropy and the chi-squared statistic}
+I use \code{data\_preprocessing} with ordinal encoding and 5 bins for the numeric features, so that every predictor is
+categorical. Then the functions of Lecture~8 give the conditional entropy $H(y\mid X)$ (smaller is better) and the $\chi^2$
+statistic (larger is better) of each predictor, on the train part.
+\begin{lstlisting}
+X = bank()
+y = X['class']
+X = X.drop(columns=['class'])
+X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=.33, random_state=12345, stratify=y)
+
+X_train, X_test, y_train, y_test = data_preprocessing(X_train, X_test, y_train, y_test,
+    one_hot_encoding=False, bin_numeric=True, n_bins=5, full_preprocessing=False, dataframe_format=True)[:4]
+X_train['class'] = y_train.to_numpy()
+
+ce_df = ce_based_ranked_predictors(X_train)
+chi2_df = chi2_based_ranked_predictors(X_train)
+p = y_train.value_counts(normalize=True)
+print(round(-(p * np.log2(p)).sum(), 4))   # H(y), dashed line in the plot
+print(ce_df.index[:10].tolist())
+print(chi2_df.index[:10].tolist())
+print(ce_df['conditional_entropy'].values[:5].round(4))
+print(chi2_df['chi2_statistic'].values[:5].round(2))
+print(chi2_df.loc[['housing', 'loan']].round(2))
+
+fig, ax = plt.subplots(1, 2)
+sns.barplot(x=ce_df['conditional_entropy'], y=ce_df.index, ax=ax[0], color='#4285F4')
+sns.barplot(x=chi2_df['chi2_statistic'], y=chi2_df.index, ax=ax[1], color='#EA4335')
+\end{lstlisting}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{ranking.pdf}
+\end{figure}
+\vspace{-8pt}
+\begin{lstlisting}[style=out]
+0.5079
+['euribor3m', 'nr_employed', 'emp_var_rate', 'cons_conf_idx', 'pdays', 'poutcome', 'month', 'cons_price_idx', 'previous', 'contact']
+['euribor3m', 'nr_employed', 'cons_conf_idx', 'emp_var_rate', 'pdays', 'poutcome', 'month', 'cons_price_idx', 'previous', 'job']
+[0.4256 0.4265 0.4401 0.4459 0.4636]
+[4232.35 4204.75 3286.91 3154.16 2893.37]
+         chi2_statistic  p_value  dof
+housing            1.95     0.38  2.0
+loan               0.26     0.88  2.0
+\end{lstlisting}
+The two rankings have the same top 9, only ranks 3 and 4 are swapped. The economic context features (\code{euribor3m},
+\code{nr\_employed}, \code{emp\_var\_rate}, \code{cons\_conf\_idx}) come first, then \code{pdays}, \code{poutcome},
+\code{month} and \code{previous}. The client's own information is weak; \code{housing} and \code{loan} are not
+significant ($p=0.38$ and $0.88$). The best predictor only lowers the entropy from $0.5079$ to $0.4256$.

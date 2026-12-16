@@ -1,0 +1,9 @@
+results/
+__pycache__/
+*.pyc
+.DS_Store
+.ipynb_checkpoints/
+report/*.aux
+report/*.log
+report/*.out
+report/*.synctex.gz

@@ -1,0 +1,80 @@
+\section{Task 2: LogisticRegression, LinearSVC, Ridge and CategoricalNB (no PCA)}
+For each learner I do three steps, and each step keeps the best choice of the one before: (a) the data preprocessing,
+(b) the regularization, (c) the selection of the predictors. All scores are cv scores from \code{model\_validation} with
+3 folds and 3 repeats on the train part. From here on the long outputs are shortened into small tables to save
+space; the full script that produces them (\code{final\_analysis.py}) is in the Appendix.
+
+\subsection*{(a) Data preprocessing}
+I use all 19 predictors and try every combination of: one-hot or ordinal encoding, numeric features binned or not,
+and nothing / SMOTE / \code{class\_weight='balanced'} for the imbalance (the class weight makes an error on a yes count
+about $7.9$ times more than an error on a no).
+\begin{lstlisting}
+base_learners = {'lr': LogisticRegression(max_iter=10000),
+                 'svc': LinearSVC(max_iter=100000, random_state=123),
+                 'ridge': RidgeClassifier(fit_intercept=False)}
+rows = []
+for learner_name in ['lr', 'svc', 'ridge']:
+    for one_hot_encoding in [True, False]:
+        for bin_numeric in [False, True]:
+            for rebalancing in ['none', 'smote', 'class_weight']:
+                learner = clone(base_learners[learner_name])
+                if (rebalancing == 'class_weight'):
+                    learner.set_params(class_weight='balanced')
+                rows.append(model_validation(learner=learner, k=3, nbr_loops=3, one_hot_encoding=one_hot_encoding,
+                                             bin_numeric=bin_numeric, use_smote=(rebalancing == 'smote'), scores_only=True))
+\end{lstlisting}
+\begin{center}
+{\small\begin{tabular}{ll|ccc|ccc|ccc}
+\toprule
+& & \multicolumn{3}{c|}{LogisticRegression} & \multicolumn{3}{c|}{LinearSVC} & \multicolumn{3}{c}{Ridge (no intercept)} \\
+encoding & binned & none & SMOTE & weight & none & SMOTE & weight & none & SMOTE & weight \\
+\midrule
+one-hot & no  & .6098 & .7376 & .7405 & .6034 & .7388 & .7401 & .7377 & .7176 & .7252 \\
+one-hot & yes & .6159 & .7386 & \textbf{.7417} & .6095 & .7396 & \textbf{.7414} & \textbf{.7401} & .7129 & .7241 \\
+ordinal & no  & .6064 & .7318 & .7332 & .5996 & .7329 & .7336 & .7342 & .7178 & .7233 \\
+ordinal & yes & .6032 & .7320 & .7308 & .5916 & .7309 & .7297 & .7299 & .7173 & .7190 \\
+\bottomrule
+\end{tabular}}
+
+\smallskip
+{\small cv balanced accuracy. Without rebalancing, LR has cv accuracy $0.9003$ but FNR $0.765$; with class weights
+(one-hot, binned): accuracy $0.8300$, FNR $0.372$, FPR $0.144$, AUC $0.7936$.}
+\end{center}
+Without doing anything about the imbalance, LR and LinearSVC get $90\%$ accuracy, which is close to the $88.7\%$ of
+always saying no, and they miss about $77\%$ of the yes. With SMOTE or class weights the balanced accuracy goes from about
+$0.61$ to about $0.74$. Class weights are a bit better than SMOTE and faster, so I keep them.
+Ridge is different: without intercept it is already balanced and reweighting makes the FPR too high (about $0.29$), so I keep
+it without rebalancing. One-hot encoding is better than ordinal encoding for the three linear learners, since ordinal codes
+of \code{job} or \code{month} put an order that is not real. Binning the numeric features and then one-hot encoding them
+helps a little, because the linear model can then fit a different effect for each bin (for example \code{pdays = 999}).
+
+CategoricalNB needs non-negative integer codes, so it gets ordinal encoding with binned numeric features and no scaling.
+I compare the number of bins and the prior (fitted or flat; a flat prior is the NB way to rebalance):
+\begin{lstlisting}
+for n_bins in [3, 5, 8, 10, 15]:
+    for fit_prior in [True, False]:
+        model_validation(learner=CategoricalNB(min_categories=15, fit_prior=fit_prior), k=3, nbr_loops=3,
+                         one_hot_encoding=False, bin_numeric=True, n_bins=n_bins, full_preprocessing=False, scores_only=True)
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+n_bins                     3       5       8       10      15
+bal. acc (fitted prior)  0.7270  0.7367  0.7296  0.7264  0.7329
+bal. acc (flat prior)    0.7165  0.7271  0.7308  0.7319  0.7375
+\end{lstlisting}
+The differences are less than $0.01$. I keep 5 bins with the fitted prior ($0.7367$, FNR $0.415$, FPR $0.112$).
+
+\subsection*{(b) Regularization}
+\begin{lstlisting}
+for C in [.001, .01, .1, 1, 10]:
+    model_validation(learner=LogisticRegression(max_iter=10000, C=C, class_weight='balanced'), k=3, nbr_loops=3,
+                     one_hot_encoding=True, bin_numeric=True, scores_only=True)
+# same loop for LinearSVC (C), RidgeClassifier (alpha) and CategoricalNB (alpha)
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+lr     C      0.001 0.01 0.1 1 10           bal. acc  0.7424 0.7416 0.7416 0.7417 0.7415
+svc    C      0.0001 0.001 0.01 0.1 1       bal. acc  0.7393 0.7408 0.7415 0.7414 0.7414
+ridge  alpha  0.1 1 10 100 1000 10000       bal. acc  0.7402 0.7401 0.7401 0.7405 0.7392 0.7347
+nb     alpha  0.1 0.5 1 2 5                 bal. acc  0.7370 0.7369 0.7367 0.7362 0.7342
+\end{lstlisting}
+The penalty almost does not matter: all values are within $0.003$, except the very strong ones. With about 27600 training
+rows and at most 79 columns there is not much overfitting. I keep the defaults $C=1$ and $\alpha=1$.

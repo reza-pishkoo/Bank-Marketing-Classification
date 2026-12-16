@@ -1,0 +1,56 @@
+\section{Task 3: Stacking LogisticRegression, LinearSVC and Ridge (no PCA)}
+The three linear learners are stacked as in Lecture~9, with a logistic regression as final learner (internal \code{cv=3}).
+The final learner uses \code{predict\_proba} of LR and \code{decision\_function} of LinearSVC and Ridge. I keep the default
+regularization from Task~2(b) and compare the preprocessing again:
+\begin{lstlisting}
+def stacking():
+    learners = [('lreg', LogisticRegression(max_iter=10000)),
+                ('svm', LinearSVC(max_iter=100000, random_state=123)),
+                ('ridge', RidgeClassifier(fit_intercept=False))]
+    return StackingClassifier(estimators=learners, cv=3, final_estimator=LogisticRegression(max_iter=10000))
+
+for one_hot_encoding in [True, False]:
+    for rebalancing in ['none', 'smote', 'class_weight']:
+        learner = stacking()
+        if (rebalancing == 'class_weight'):   # every base learner and the final one
+            learner = balanced(learner)
+        model_validation(learner=learner, k=3, nbr_loops=1, one_hot_encoding=one_hot_encoding, bin_numeric=True,
+                         use_smote=(rebalancing == 'smote'), scores_only=True)
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+encoding   rebalancing    cv acc   cv bal.acc  cv auc   cv fnr  cv fpr
+one-hot    none           0.9003   0.6112      0.7904   0.762   0.016
+one-hot    smote          0.8112   0.7373      0.7892   0.358   0.167
+one-hot    class_weight   0.8140   0.7384      0.7939   0.359   0.164
+ordinal    none           0.9008   0.6064      0.7805   0.774   0.014
+ordinal    smote          0.7828   0.7307      0.7834   0.337   0.202
+ordinal    class_weight   0.7718   0.7294      0.7840   0.325   0.216
+\end{lstlisting}
+Same conclusion as in Task~2: one-hot encoding, binned numeric features and class weights. A stacking fit trains
+$3\times 3 + 3 + 1 = 13$ models, so for the selection I use 3 folds and 1 repeat (standard error $\text{sd}/\sqrt{3}$). The
+search is the same as in Task~2(c).
+\begin{lstlisting}[style=out]
+greedy path:  euribor3m 0.7157, month 0.7327, nr_employed 0.7372, pdays 0.7410, cons_conf_idx 0.7411, ...,
+              housing 0.7416 (12, best), ..., job 0.7402, poutcome 0.7384 (19)
+best: 12 predictors 0.7416 (sd 0.0059)   cutoff 0.7382   chosen: 4 predictors 0.7410 (auc 0.7889, fnr 0.376, fpr 0.142)
+ranking only (best top-m):  ce 9: 0.7412   chi2 9: 0.7412
+\end{lstlisting}
+The stacking curve (last panel of the figure in Task~2) looks like the ones of its three learners. With 4 predictors
+(\code{euribor3m}, \code{month}, \code{nr\_employed}, \code{pdays}) it reaches $0.741$, and adding \code{poutcome} at the
+end makes it worse. Stacking does not do better than the single learners. The three learners are linear models on the same
+features, so their outputs are almost the same and the final learner has little to combine:
+\begin{lstlisting}
+Xtr, Xte, ytr, yte = data_preprocessing(X_train, X_test, y_train, y_test, one_hot_encoding=True, bin_numeric=True)[:4]
+s = pd.DataFrame({
+    'lreg': LogisticRegression(max_iter=10000, class_weight='balanced').fit(Xtr, ytr).decision_function(Xte),
+    'svm': LinearSVC(max_iter=100000, random_state=123, class_weight='balanced').fit(Xtr, ytr).decision_function(Xte),
+    'ridge': RidgeClassifier(fit_intercept=False, class_weight='balanced').fit(Xtr, ytr).decision_function(Xte)})
+print(s.corr().round(4))
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+         lreg     svm   ridge
+lreg   1.0000  0.9735  0.9672
+svm    0.9735  1.0000  0.9996
+ridge  0.9672  0.9996  1.0000
+\end{lstlisting}
+The correlations between the outputs are between $0.967$ and $0.9996$.

@@ -1,0 +1,67 @@
+\documentclass[11pt,oneside]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\graphicspath{{figures/}}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{mdframed}
+\usepackage{float}
+\usepackage[colorlinks=true,linkcolor=blue!60!black,urlcolor=blue!60!black]{hyperref}
+\usepackage{pgfpages}
+\pgfpagesuselayout{2 on 1}[letterpaper,landscape]
+
+\definecolor{qbg}{RGB}{243,245,249}
+\definecolor{qrule}{RGB}{120,140,180}
+\definecolor{codebg}{RGB}{248,248,244}
+\definecolor{kw}{RGB}{0,90,160}
+\definecolor{cmt}{RGB}{100,120,100}
+\definecolor{str}{RGB}{160,60,60}
+
+\newmdenv[
+  backgroundcolor=qbg, linecolor=qrule, linewidth=0.8pt,
+  leftline=true, rightline=false, topline=false, bottomline=false,
+  innerleftmargin=10pt, innerrightmargin=8pt,
+  innertopmargin=8pt, innerbottommargin=8pt,
+  skipabove=8pt, skipbelow=8pt
+]{question}
+
+\lstdefinestyle{py}{
+  language=Python,
+  basicstyle=\ttfamily\scriptsize,
+  keywordstyle=\color{kw}\bfseries,
+  commentstyle=\color{cmt}\itshape,
+  stringstyle=\color{str},
+  backgroundcolor=\color{codebg},
+  frame=single, rulecolor=\color{black!25},
+  breaklines=true, showstringspaces=false,
+  columns=fullflexible, keepspaces=true, xleftmargin=6pt, framexleftmargin=6pt
+}
+\lstdefinestyle{out}{
+  basicstyle=\ttfamily\scriptsize,
+  frame=leftline, rulecolor=\color{black!40},
+  breaklines=true, columns=fullflexible, keepspaces=true, xleftmargin=6pt
+}
+\lstset{style=py}
+
+\newcommand{\code}[1]{\texttt{\small #1}}
+
+\title{\textbf{MATH 550 --- Final Project}\\[2pt]
+\large Predicting the outcome of the bank marketing campaign}
+\author{Reza Pishkoo}
+\date{December 10, 2026}
+
+\begin{document}
+\maketitle
+
+\input{part1}
+\input{part2a}
+\input{part2b}
+\input{part3}
+\input{part4}
+\input{part5}
+\input{appendix}
+
+\end{document}

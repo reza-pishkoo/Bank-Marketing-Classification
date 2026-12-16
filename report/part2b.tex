@@ -1,0 +1,67 @@
+\subsection*{(c) Predictor selection}
+I compare two searches, both with the cv balanced accuracy. (i) Keep the top $m$ predictors of the entropy (or $\chi^2$)
+ranking of Task~1, $m=1,\dots,19$. (ii) Greedy forward selection as in Lecture~8: start with no predictor and at each step add
+the one that gives the best cv score, until all 19 are in. To keep the model small I take the smallest number of predictors
+whose score is within one standard error ($\text{sd}/\sqrt{9}$) of the best score on the greedy path.
+\begin{lstlisting}
+settings = config[learner_name]['settings']   # learner + preprocessing from (a)-(b)
+
+# (i) top-m predictors of the entropy / chi2 rankings.
+ranked_predictors = ce_df.index.tolist()
+ranked = [model_validation(**settings, selected_predictors=ranked_predictors[:m], scores_only=True) for m in range(1, 20)]
+
+# (ii) greedy forward selection.
+remaining = ce_df.index.tolist()
+predictor_selection = []
+best_models = []
+while (remaining != []):
+    results = [model_validation(**settings, selected_predictors=predictor_selection + [p], scores_only=True) for p in remaining]
+    step_df = pd.DataFrame(results).assign(added=remaining)
+    top = step_df.sort_values('cv_test_bal_acc', ascending=False).iloc[0]
+    best_models.append(top)
+    predictor_selection = predictor_selection + [top['added']]
+    remaining.remove(top['added'])
+greedy_df = pd.DataFrame(best_models).reset_index(drop=True).assign(nbr=lambda x: x.index + 1)
+
+# one-standard-error rule.
+best = greedy_df.loc[greedy_df['cv_test_bal_acc'].idxmax()]
+cutoff = best['cv_test_bal_acc'] - best['cv_test_bal_acc_sd'] / np.sqrt(9)
+chosen = greedy_df.loc[greedy_df['cv_test_bal_acc'] >= cutoff].iloc[0]
+\end{lstlisting}
+In the script the candidates of each step are run in parallel with \code{joblib}, the rest is the same.
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{selection.pdf}
+\end{figure}
+\vspace{-8pt}
+{\small Blue: greedy, red: entropy ranking, orange: $\chi^2$ ranking. Dotted line: best score minus one se; dashed line:
+chosen number of predictors. The last panel is the stacking of Task~3.}
+\begin{lstlisting}[style=out]
+       best greedy (size, bal.acc, sd)  cutoff   chosen  greedy path (first predictors added)
+lr     10  0.7436  0.0049               0.7420   5  0.7421  euribor3m, month, emp_var_rate, poutcome, pdays
+svc    14  0.7426  0.0046               0.7411   6  0.7411  euribor3m, month, cons_conf_idx, poutcome, campaign, housing
+ridge  13  0.7426  0.0055               0.7408   4  0.7410  euribor3m, poutcome, cons_conf_idx, month
+nb     17  0.7411  0.0031               0.7401  13  0.7404  pdays, euribor3m, emp_var_rate, nr_employed, job, month,
+                                                            cons_conf_idx, contact, education, default, marital, campaign, day_of_week
+ranking only (best top-m):  lr  ce 14: 0.7428  chi2 10: 0.7433 | svc  ce 14: 0.7419  chi2 12: 0.7418
+                            ridge  ce 14: 0.7413  chi2 10: 0.7415 | nb  ce 17: 0.7369  chi2 17: 0.7369
+\end{lstlisting}
+For LR, LinearSVC and Ridge the curves are flat after 4 to 6 predictors. The other predictors add less than $0.002$,
+which is smaller than the variation between folds. The greedy path gets to the plateau faster than the rankings: the
+rankings look at one predictor at a time, and their top 3 (\code{euribor3m}, \code{nr\_employed}, \code{emp\_var\_rate})
+are strongly related to each other:
+\begin{lstlisting}
+print(X_train[['euribor3m', 'nr_employed', 'emp_var_rate']].corr().round(3))
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+              euribor3m  nr_employed  emp_var_rate
+euribor3m         1.000        0.945         0.972
+nr_employed       0.945        1.000         0.907
+emp_var_rate      0.972        0.907         1.000
+\end{lstlisting}
+Greedy selection takes \code{euribor3m} first and then prefers \code{month} and
+\code{poutcome}; only LR takes \code{emp\_var\_rate} early (third).
+
+CategoricalNB needs more predictors (13). It assumes the predictors are independent given \code{y}, so it gains a little
+from each extra weak predictor, and adding the last ones (\code{previous}, \code{poutcome}, related to \code{pdays}) makes it
+worse ($0.7411 \to 0.7367$). In the end the four learners are at the same level, a cv balanced accuracy of about $0.741$.
